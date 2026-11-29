@@ -89,6 +89,7 @@ namespace
   uint32 head;           // next slot to write
   uint32 slot_frame[NSORW_SLOTS];   // frame counter at capture, 0 = empty
   uint32 fastforward;    // the fast-forward key is active
+  uint32 paused;         // the pause command (frame advance) holds the game (version 2)
  };
  NsoRwHeader* nsorw = nullptr;
  uint8* nsorw_live = nullptr;
@@ -114,7 +115,7 @@ namespace
   nsorw_live = (uint8*)m + NSORW_HEAD_BYTES;
   memset(nsorw, 0, sizeof(*nsorw));
   nsorw->magic = NSORW_MAGIC;
-  nsorw->version = 1;
+  nsorw->version = 2;
   nsorw->stride = NSORW_STRIDE;
   nsorw->nslots = NSORW_SLOTS;
  }
@@ -1368,12 +1369,14 @@ void DoRunNormal(void)
 {
  NeedFrameAdvance = 0;
  InFrameAdvance = 0;
+ if(nsorw) nsorw->paused = 0;	// NSO
 }
 
 void DoFrameAdvance(void)
 {
  NeedFrameAdvance |= InFrameAdvance;
  InFrameAdvance = 1;
+ if(nsorw) nsorw->paused = 1;	// NSO
 }
 
 bool DebuggerFudge(void)
