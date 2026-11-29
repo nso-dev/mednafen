@@ -63,6 +63,130 @@
 #include <mednafen/string/string.h>
 #include <mednafen/file.h>
 #include <mednafen/AtomicFIFO.h>
+#include <mednafen/state_rewind.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+// ---- NSO: feed for NSO's rewind interface -------------------------------------------------------------------
+// With NSO_REWIND_SHM=<file> set, every emulated frame is published (RGBA, at most 256x240) to that shared
+// memory file, together with the rewind state: whether the rewind key is held, how many frames can be rewound,
+// and a ring of thumbnails taken every `stride` recorded frames. NSO reads it to draw the rewind screen.
+// Layout (little endian u32 words): header, then the live frame at 4096, then the thumbnail slots.
+namespace
+{
+ enum { NSORW_MAGIC = 0x3157524E, NSORW_W = 256, NSORW_H = 240, NSORW_SLOTS = 64, NSORW_STRIDE = 60,
+        NSORW_FRAME_BYTES = NSORW_W * NSORW_H * 4, NSORW_HEAD_BYTES = 4096 };
+ struct NsoRwHeader
+ {
+  uint32 magic, version, seq, enabled;
+  uint32 w, h;           // size of the live frame
+  uint32 rewinding;      // the rewind key is held
+  uint32 history;        // frames that can still be rewound
+  uint32 maxhist;
+  uint32 frame;          // recorded-frame counter (goes down while rewinding)
+  uint32 stride;         // frames between thumbnails
+  uint32 nslots;
+  uint32 head;           // next slot to write
+  uint32 slot_frame[NSORW_SLOTS];   // frame counter at capture, 0 = empty
+  uint32 fastforward;    // the fast-forward key is active
+ };
+ NsoRwHeader* nsorw = nullptr;
+ uint8* nsorw_live = nullptr;
+ bool nsorw_tried = false;
+ bool nsorw_due = false;   // a thumbnail is due; taken from the next frame that is actually rendered
+
+ void NsoRw_Open(void)
+ {
+  nsorw_tried = true;
+  const char* path = getenv("NSO_REWIND_SHM");
+  if(!path || !*path)
+   return;
+  const size_t size = NSORW_HEAD_BYTES + (size_t)NSORW_FRAME_BYTES * (1 + NSORW_SLOTS);
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if(fd < 0)
+   return;
+  if(ftruncate(fd, size) != 0) { close(fd); return; }
+  void* m = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  close(fd);
+  if(m == MAP_FAILED)
+   return;
+  nsorw = (NsoRwHeader*)m;
+  nsorw_live = (uint8*)m + NSORW_HEAD_BYTES;
+  memset(nsorw, 0, sizeof(*nsorw));
+  nsorw->magic = NSORW_MAGIC;
+  nsorw->version = 1;
+  nsorw->stride = NSORW_STRIDE;
+  nsorw->nslots = NSORW_SLOTS;
+ }
+
+ // Pixels are 32-bit with 8-bit components at the surface format's shifts; published as R,G,B,A bytes.
+ void NsoRw_Copy(uint8* dst, const MDFN_Surface* s, const MDFN_Rect& r, const int32* lw, uint32 ow, uint32 oh)
+ {
+  for(uint32 y = 0; y < oh; y++)
+  {
+   const int sy = r.y + (int)((uint64)y * r.h / oh);
+   const uint32* row = s->pixels + (size_t)sy * s->pitchinpix;
+   int x0 = r.x, w = r.w;
+   if(lw && lw[0] != ~0)
+    w = lw[sy];
+   if(w <= 0) w = r.w;
+   for(uint32 x = 0; x < ow; x++)
+   {
+    const uint32 p = row[x0 + (int)((uint64)x * w / ow)];
+    uint8* d = dst + ((size_t)y * ow + x) * 4;
+    d[0] = (p >> s->format.Rshift) & 0xFF; d[1] = (p >> s->format.Gshift) & 0xFF; d[2] = (p >> s->format.Bshift) & 0xFF; d[3] = 0xFF;
+   }
+  }
+ }
+
+ // Called on the emulation thread after each emulated frame.
+ void NsoRw_Frame(const MDFN_Surface* s, const MDFN_Rect& r, const int32* lw, bool skipped, bool rewound)
+ {
+  if(!nsorw_tried)
+   NsoRw_Open();
+  if(!nsorw)
+   return;
+  const bool running = MDFNSRW_IsRunning();
+  nsorw->enabled = running;
+  nsorw->maxhist = std::max<uint32>(3, MDFN_GetSettingUI("srwframes")) - 1;   // what the ring can hold
+  nsorw->rewinding = DNeedRewind;
+  nsorw->fastforward = Input_FastForwarding();
+  bool recorded = false;
+  if(rewound)
+  {
+   if(nsorw->history) { nsorw->history--; nsorw->frame--; }
+  }
+  else if(running && !DNeedRewind)
+  {
+   for(unsigned i = 0; i < NSORW_SLOTS; i++)   // rewound past these: the future they showed is gone
+    if(nsorw->slot_frame[i] > nsorw->frame)
+     nsorw->slot_frame[i] = 0;
+   if(nsorw->history < nsorw->maxhist) nsorw->history++;
+   nsorw->frame++;
+   recorded = true;
+   if(nsorw->frame % NSORW_STRIDE == 0)
+    nsorw_due = true;
+  }
+  else if(rewound || DNeedRewind)
+   nsorw_due = false;
+  if(!skipped && r.w > 0 && r.h > 0)
+  {
+   const uint32 ow = std::min<uint32>(NSORW_W, r.w), oh = std::min<uint32>(NSORW_H, r.h);
+   NsoRw_Copy(nsorw_live, s, r, lw, ow, oh);
+   nsorw->w = ow;
+   nsorw->h = oh;
+   if(nsorw_due)
+   {
+    nsorw_due = false;
+    const unsigned slot = nsorw->head;
+    memcpy(nsorw_live + (size_t)NSORW_FRAME_BYTES * (1 + slot), nsorw_live, (size_t)ow * oh * 4);
+    nsorw->slot_frame[slot] = nsorw->frame;
+    nsorw->head = (slot + 1) % NSORW_SLOTS;
+   }
+  }
+  __atomic_add_fetch(&nsorw->seq, 1, __ATOMIC_RELEASE);
+ }
+}
 
 static bool SuppressErrorPopups;	// Set from env variable "MEDNAFEN_NOPOPUPS"
 
@@ -1403,6 +1527,7 @@ static int GameLoop(void *arg)
 
 	 SoftFB[SoftFB_BackBuffer].rect = espec.DisplayRect;
 	 SoftFB[SoftFB_BackBuffer].field = espec.InterlaceOn ? espec.InterlaceField : -1;
+	 NsoRw_Frame(espec.surface, espec.DisplayRect, espec.LineWidths, fskip, MDFNSRW_LastRewound());
 
 	 sound = espec.SoundBuf + (espec.SoundBufSize_DriverProcessed * CurGame->soundchan);
 	 ssize = espec.SoundBufSize - espec.SoundBufSize_DriverProcessed;

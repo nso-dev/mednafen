@@ -25,6 +25,7 @@
 namespace Mednafen
 {
 bool MDFNSRW_IsRunning(void) noexcept;
+bool MDFNSRW_LastRewound(void) noexcept;	// NSO
 void MDFNSRW_Begin(void) noexcept;
 void MDFNSRW_End(void) noexcept;
 bool MDFNSRW_Frame(bool) noexcept;

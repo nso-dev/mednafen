@@ -192,8 +192,17 @@ static void DoRecord(void)
  ss_prev = std::move(ss_cur);
 }
 
+static bool NsoLastRewound = false;	// NSO: the last MDFNSRW_Frame() went back one frame
+
+bool MDFNSRW_LastRewound(void) noexcept
+{
+ return NsoLastRewound;
+}
+
 bool MDFNSRW_Frame(bool rewind) noexcept
 {
+ NsoLastRewound = false;
+
  if(!Active)
   return false;
 
@@ -201,7 +210,7 @@ bool MDFNSRW_Frame(bool rewind) noexcept
  {
   if(rewind)
   {
-   return DoRewind();
+   return NsoLastRewound = DoRewind();
   }
   else
   {

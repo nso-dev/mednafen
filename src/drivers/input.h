@@ -46,6 +46,7 @@ void Input_Update(bool VirtualDevicesOnly = false, bool UpdateRapidFire = true);
 void Input_MakeSettings(void);
 
 void Input_NetplayLPMChanged(void);
+bool Input_FastForwarding(void);	// NSO: the fast-forward key is active
 
 MDFN_HIDE extern bool DNeedRewind; // Only read/write in game thread(or before creating game thread).
 MDFN_HIDE extern bool RewindState; // " " " "

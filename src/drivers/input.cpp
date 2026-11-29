@@ -45,6 +45,8 @@ static bool NPCheatDebugKeysGrabbed = false;
 static bool inff = 0;
 static bool insf = 0;
 
+bool Input_FastForwarding(void) { return inff; }	// NSO
+
 bool RewindState = true;
 bool DNeedRewind = false;
 
