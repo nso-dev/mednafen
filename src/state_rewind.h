@@ -26,10 +26,12 @@ namespace Mednafen
 {
 bool MDFNSRW_IsRunning(void) noexcept;
 bool MDFNSRW_LastRewound(void) noexcept;	// NSO
+#ifdef NSO_RUNAHEAD	// NSO_RUNAHEAD (off; build with -DNSO_RUNAHEAD): run-ahead previews of the frames around the paused one, shelved for now (ac71034)
 // NSO: a copy of the recorded state `depth` frames before the latest one (0 = the latest), without
 // changing the rewind history; nullptr if it is not there.
 class MemoryStream;
 MemoryStream* MDFNSRW_NsoPeek(unsigned depth) noexcept;
+#endif
 void MDFNSRW_Begin(void) noexcept;
 void MDFNSRW_End(void) noexcept;
 bool MDFNSRW_Frame(bool) noexcept;

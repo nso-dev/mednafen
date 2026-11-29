@@ -157,6 +157,8 @@ static bool DoRewind(void)
   ss_shown = std::move(ss_prev);
   ss_prev = std::move(tmp);
  }
+ else
+  ss_shown.reset(nullptr);	// NSO: the oldest state stays in ss_prev: nothing missing
 
  return true;
 }
@@ -209,6 +211,7 @@ static void DoRecord(void)
  ss_prev = std::move(ss_cur);
 }
 
+#ifdef NSO_RUNAHEAD	// NSO_RUNAHEAD (off; build with -DNSO_RUNAHEAD): run-ahead previews of the frames around the paused one, shelved for now (ac71034)
 MemoryStream* MDFNSRW_NsoPeek(unsigned depth) noexcept	// NSO
 {
  if(!Active || !ss_prev)
@@ -237,6 +240,7 @@ MemoryStream* MDFNSRW_NsoPeek(unsigned depth) noexcept	// NSO
   return nullptr;
  }
 }
+#endif
 
 static bool NsoLastRewound = false;	// NSO: the last MDFNSRW_Frame() went back one frame
 

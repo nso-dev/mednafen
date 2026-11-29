@@ -1880,6 +1880,7 @@ void MDFN_MidLineUpdate(EmulateSpecStruct *espec, int y)
  //MDFND_MidLineUpdate(espec, y);
 }
 
+#ifdef NSO_RUNAHEAD	// NSO_RUNAHEAD (off; build with -DNSO_RUNAHEAD): run-ahead previews of the frames around the paused one, shelved for now (ac71034)
 // NSO: one frame for NSO's rewind-screen previews: no input, no rewind recording, no sound out (the
 // caller discards espec->SoundBuf), no movie / netplay.
 void MDFNI_NsoEmulateQuiet(EmulateSpecStruct *espec)
@@ -1909,6 +1910,7 @@ void MDFNI_NsoEmulateQuiet(EmulateSpecStruct *espec)
   if(keep[x].size())
    memcpy(PortData[x], keep[x].data(), keep[x].size());
 }
+#endif
 
 void MDFNI_Emulate(EmulateSpecStruct *espec)
 {

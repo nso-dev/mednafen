@@ -71,11 +71,17 @@
 // With NSO_REWIND_SHM=<file> set, every emulated frame is published (RGBA, at most 256x240) to that shared
 // memory file, together with the rewind state: whether the rewind key is held, how many frames can be rewound,
 // and a ring of thumbnails taken every `stride` recorded frames. NSO reads it to draw the rewind screen.
+// seq: bumped before and after each frame's writes (odd = being written).
 // Layout (little endian u32 words): header, then the live frame at 4096, then the thumbnail slots.
 namespace
 {
  enum { NSORW_MAGIC = 0x3157524E, NSORW_W = 256, NSORW_H = 240, NSORW_SLOTS = 64, NSORW_STRIDE = 60,
-        NSORW_FRAME_BYTES = NSORW_W * NSORW_H * 4, NSORW_HEAD_BYTES = 4096, NSORW_NEAR = 4 };
+        NSORW_FRAME_BYTES = NSORW_W * NSORW_H * 4, NSORW_HEAD_BYTES = 4096 };
+#ifdef NSO_RUNAHEAD	// NSO_RUNAHEAD (off; build with -DNSO_RUNAHEAD): run-ahead previews of the frames around the paused one, shelved for now (ac71034)
+ enum { NSORW_NEAR = 4, NSORW_VERSION = 4 };
+#else
+ enum { NSORW_NEAR = 0, NSORW_VERSION = 3 };
+#endif
  struct NsoRwHeader
  {
   uint32 magic, version, seq, enabled;
@@ -91,17 +97,21 @@ namespace
   uint32 fastforward;    // the fast-forward key is active
   uint32 paused;         // the pause command (frame advance) holds the game (version 2)
   uint32 stop_at;        // written by NSO: pause once `frame` reaches this (0 = none; version 3)
+#ifdef NSO_RUNAHEAD
   uint32 rewound_last;   // the shown frame came from a rewind (version 4)
   uint32 near_seq;       // bumped when the near frames below are new
   uint32 near_valid;     // bit i: near frame i is there (0 = 2 back, 1 = 1 back, 2 = 1 ahead, 3 = 2 ahead)
+#endif
  };
  NsoRwHeader* nsorw = nullptr;
  uint8* nsorw_live = nullptr;
  bool nsorw_tried = false;
  bool nsorw_due = false;   // a thumbnail is due; taken from the next frame that is actually rendered
+#ifdef NSO_RUNAHEAD
  bool nsorw_near_dirty = false;   // the shown frame changed: the near frames are due once paused
  std::unique_ptr<MDFN_Surface> nsonear_surf;
  std::unique_ptr<int32[]> nsonear_lw;
+#endif
 
  void NsoRw_Open(void)
  {
@@ -122,7 +132,7 @@ namespace
   nsorw_live = (uint8*)m + NSORW_HEAD_BYTES;
   memset(nsorw, 0, sizeof(*nsorw));
   nsorw->magic = NSORW_MAGIC;
-  nsorw->version = 4;
+  nsorw->version = NSORW_VERSION;
   nsorw->stride = NSORW_STRIDE;
   nsorw->nslots = NSORW_SLOTS;
  }
@@ -177,13 +187,17 @@ namespace
   }
   else if(rewound || DNeedRewind)
    nsorw_due = false;
+#ifdef NSO_RUNAHEAD
   nsorw_near_dirty = true;
   nsorw->rewound_last = rewound;
-  if(nsorw->stop_at && nsorw->frame == nsorw->stop_at)   // NSO: a step is done
+#endif
+  if(nsorw->stop_at && nsorw->frame == nsorw->stop_at)   // NSO: a one-thumbnail step is done
   {
    nsorw->stop_at = 0;
    DoFrameAdvance();
   }
+  // seq is odd while the frames below are being written: NSO skips a copy taken meanwhile (no torn picture)
+  __atomic_add_fetch(&nsorw->seq, 1, __ATOMIC_ACQ_REL);
   if(!skipped && r.w > 0 && r.h > 0)
   {
    const uint32 ow = std::min<uint32>(NSORW_W, r.w), oh = std::min<uint32>(NSORW_H, r.h);
@@ -202,6 +216,7 @@ namespace
   __atomic_add_fetch(&nsorw->seq, 1, __ATOMIC_RELEASE);
  }
 
+#ifdef NSO_RUNAHEAD	// NSO_RUNAHEAD (off; build with -DNSO_RUNAHEAD): run-ahead previews of the frames around the paused one, shelved for now (ac71034)
  // One frame emulated quietly from the current state into near frame `idx`.
  void NsoRw_NearShot(unsigned idx)
  {
@@ -264,7 +279,7 @@ namespace
   }
   nsorw->near_seq++;
  }
-
+#endif
 }
 
 static bool SuppressErrorPopups;	// Set from env variable "MEDNAFEN_NOPOPUPS"
@@ -1511,6 +1526,8 @@ static int GameLoop(void *arg)
 	 fskip &= MDFN_GetSettingB("video.frameskip");
 	 fskip &= !(pending_ssnapshot || pending_snapshot || pending_save_state || pending_save_movie || NeedFrameAdvance);
 	 fskip |= (bool)NoWaiting;
+	 if(nsorw && nsorw->stop_at)	// NSO: a step draws every frame, so the one it stops on is on screen
+	  fskip = false;
 
 	 //printf("fskip %d; NeedFrameAdvance=%d\n", fskip, NeedFrameAdvance);
 
@@ -1653,8 +1670,10 @@ static int GameLoop(void *arg)
 	   {
 	    int32 sbms;
 
+#ifdef NSO_RUNAHEAD
 	    if(nsorw_near_dirty && InFrameAdvance && !NeedFrameAdvance)	// NSO
 	     NsoRw_Near(SoftFB[SoftFB_BackBuffer].surface->format);
+#endif
 
 	    mcycs = CurGame->MasterClock / MDFN_MASTERCLOCK_FIXED(50);
 	    sound = Sound_GetEmuModBuffer(&sbms);
