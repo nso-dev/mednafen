@@ -1880,6 +1880,36 @@ void MDFN_MidLineUpdate(EmulateSpecStruct *espec, int y)
  //MDFND_MidLineUpdate(espec, y);
 }
 
+// NSO: one frame for NSO's rewind-screen previews: no input, no rewind recording, no sound out (the
+// caller discards espec->SoundBuf), no movie / netplay.
+void MDFNI_NsoEmulateQuiet(EmulateSpecStruct *espec)
+{
+ std::vector<uint8> keep[16];
+
+ for(unsigned x = 0; x < 16; x++)
+ {
+  if(PortData[x] && PortDataLen[x])
+  {
+   keep[x].assign(PortData[x], PortData[x] + PortDataLen[x]);
+   memset(PortData[x], 0, PortDataLen[x]);
+  }
+ }
+
+ if(!espec->CustomPalette)
+ {
+  espec->CustomPalette = CustomPalette;
+  espec->CustomPaletteNumEntries = CustomPaletteNumEntries;
+ }
+ espec->DisplayRect.x = espec->DisplayRect.y = espec->DisplayRect.w = espec->DisplayRect.h = 0;
+ espec->SoundBufSize = 0;
+
+ MDFNGameInfo->Emulate(espec);
+
+ for(unsigned x = 0; x < 16; x++)
+  if(keep[x].size())
+   memcpy(PortData[x], keep[x].data(), keep[x].size());
+}
+
 void MDFNI_Emulate(EmulateSpecStruct *espec)
 {
 #if 0

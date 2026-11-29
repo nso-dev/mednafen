@@ -47,6 +47,7 @@ static size_t bcs_pos;
 
 static uint32 SRW_AllocHint;
 static std::unique_ptr<MemoryStream> ss_prev;
+static std::unique_ptr<MemoryStream> ss_shown;	// NSO: the state the last rewind loaded, put back in the history on the next forward frame
 
 static union
 {
@@ -58,6 +59,7 @@ static void Cleanup(void)
 {
  bcs.clear();
  ss_prev.reset(nullptr);
+ ss_shown.reset(nullptr);
 }
 
 void MDFNSRW_Begin(void) noexcept
@@ -152,6 +154,7 @@ static bool DoRewind(void)
   //
   DoXORFilter(tmp.get(), ss_prev.get());
   //
+  ss_shown = std::move(ss_prev);
   ss_prev = std::move(tmp);
  }
 
@@ -173,6 +176,20 @@ static void DoRecord(void)
  SRW_AllocHint = std::max<uint32>(SRW_AllocHint, ss_cur->size());
 
  //
+ // NSO: going forward after a rewind: the state of the frame shown last goes back into the history, which
+ // would otherwise miss that frame.
+ //
+ if(ss_shown && ss_prev)
+ {
+  DoXORFilter(ss_prev.get(), ss_shown.get());
+  bcs[bcs_pos].data = DoCompress(ss_prev.get());
+  bcs[bcs_pos].uncompressed_len = ss_prev->size();
+  bcs_pos = (bcs_pos + 1) % bcs.size();
+  ss_prev = std::move(ss_shown);
+ }
+ ss_shown.reset(nullptr);
+
+ //
  // Compress previous state if it exists.
  //
  if(ss_prev)
@@ -190,6 +207,35 @@ static void DoRecord(void)
  // Make current state previous for next time.
  //
  ss_prev = std::move(ss_cur);
+}
+
+MemoryStream* MDFNSRW_NsoPeek(unsigned depth) noexcept	// NSO
+{
+ if(!Active || !ss_prev)
+  return nullptr;
+
+ try
+ {
+  std::unique_ptr<MemoryStream> cur(new MemoryStream(*ss_prev));
+
+  for(unsigned k = 1; k <= depth; k++)
+  {
+   const StateMemPacket* smp = &bcs[(bcs_pos + bcs.size() - k) % bcs.size()];
+
+   if(!smp->data)
+    return nullptr;
+
+   std::unique_ptr<MemoryStream> tmp(new MemoryStream(smp->uncompressed_len, -1));
+   qlz_decompress((char*)smp->data->map(), tmp->map(), qlz_scratch.decompress);
+   DoXORFilter(tmp.get(), cur.get());
+   cur = std::move(tmp);
+  }
+  return cur.release();
+ }
+ catch(std::exception &e)
+ {
+  return nullptr;
+ }
 }
 
 static bool NsoLastRewound = false;	// NSO: the last MDFNSRW_Frame() went back one frame

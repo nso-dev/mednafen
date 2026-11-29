@@ -75,7 +75,7 @@
 namespace
 {
  enum { NSORW_MAGIC = 0x3157524E, NSORW_W = 256, NSORW_H = 240, NSORW_SLOTS = 64, NSORW_STRIDE = 60,
-        NSORW_FRAME_BYTES = NSORW_W * NSORW_H * 4, NSORW_HEAD_BYTES = 4096 };
+        NSORW_FRAME_BYTES = NSORW_W * NSORW_H * 4, NSORW_HEAD_BYTES = 4096, NSORW_NEAR = 4 };
  struct NsoRwHeader
  {
   uint32 magic, version, seq, enabled;
@@ -91,11 +91,17 @@ namespace
   uint32 fastforward;    // the fast-forward key is active
   uint32 paused;         // the pause command (frame advance) holds the game (version 2)
   uint32 stop_at;        // written by NSO: pause once `frame` reaches this (0 = none; version 3)
+  uint32 rewound_last;   // the shown frame came from a rewind (version 4)
+  uint32 near_seq;       // bumped when the near frames below are new
+  uint32 near_valid;     // bit i: near frame i is there (0 = 2 back, 1 = 1 back, 2 = 1 ahead, 3 = 2 ahead)
  };
  NsoRwHeader* nsorw = nullptr;
  uint8* nsorw_live = nullptr;
  bool nsorw_tried = false;
  bool nsorw_due = false;   // a thumbnail is due; taken from the next frame that is actually rendered
+ bool nsorw_near_dirty = false;   // the shown frame changed: the near frames are due once paused
+ std::unique_ptr<MDFN_Surface> nsonear_surf;
+ std::unique_ptr<int32[]> nsonear_lw;
 
  void NsoRw_Open(void)
  {
@@ -103,7 +109,7 @@ namespace
   const char* path = getenv("NSO_REWIND_SHM");
   if(!path || !*path)
    return;
-  const size_t size = NSORW_HEAD_BYTES + (size_t)NSORW_FRAME_BYTES * (1 + NSORW_SLOTS);
+  const size_t size = NSORW_HEAD_BYTES + (size_t)NSORW_FRAME_BYTES * (1 + NSORW_SLOTS + NSORW_NEAR);
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
   if(fd < 0)
    return;
@@ -116,7 +122,7 @@ namespace
   nsorw_live = (uint8*)m + NSORW_HEAD_BYTES;
   memset(nsorw, 0, sizeof(*nsorw));
   nsorw->magic = NSORW_MAGIC;
-  nsorw->version = 3;
+  nsorw->version = 4;
   nsorw->stride = NSORW_STRIDE;
   nsorw->nslots = NSORW_SLOTS;
  }
@@ -171,7 +177,9 @@ namespace
   }
   else if(rewound || DNeedRewind)
    nsorw_due = false;
-  if(nsorw->stop_at && nsorw->frame == nsorw->stop_at)   // NSO: a one-thumbnail step is done
+  nsorw_near_dirty = true;
+  nsorw->rewound_last = rewound;
+  if(nsorw->stop_at && nsorw->frame == nsorw->stop_at)   // NSO: a step is done
   {
    nsorw->stop_at = 0;
    DoFrameAdvance();
@@ -193,6 +201,70 @@ namespace
   }
   __atomic_add_fetch(&nsorw->seq, 1, __ATOMIC_RELEASE);
  }
+
+ // One frame emulated quietly from the current state into near frame `idx`.
+ void NsoRw_NearShot(unsigned idx)
+ {
+  EmulateSpecStruct es;
+  es.surface = nsonear_surf.get();
+  es.LineWidths = nsonear_lw.get();
+  es.LineWidths[0] = ~0;
+  es.skip = 0;
+  es.soundmultiplier = 1;
+  es.NeedRewind = false;
+  es.SoundRate = Sound_GetRate();
+  es.SoundBuf = Sound_GetEmuModBuffer(&es.SoundBufMaxSize);
+  es.SoundVolume = 1;
+  if(!es.SoundBuf) { es.SoundRate = 0; es.SoundBufMaxSize = 0; }
+  MDFNI_NsoEmulateQuiet(&es);
+  if(es.SoundBuf)
+   memset(es.SoundBuf, 0, sizeof(int16) * es.SoundBufMaxSize * CurGame->soundchan);
+  if(es.DisplayRect.w > 0 && es.DisplayRect.h > 0)
+  {
+   const uint32 ow = std::min<uint32>(NSORW_W, es.DisplayRect.w), oh = std::min<uint32>(NSORW_H, es.DisplayRect.h);
+   NsoRw_Copy(nsorw_live + (size_t)NSORW_FRAME_BYTES * (1 + NSORW_SLOTS + idx), es.surface, es.DisplayRect, es.LineWidths, ow, oh);
+   nsorw->near_valid |= 1U << idx;
+  }
+ }
+
+ // While paused: the 2 frames before the shown one (from the rewind history, without changing it) and the
+ // 2 after it (run ahead with no input), then the state is put back as it was.
+ void NsoRw_Near(const MDFN_PixelFormat& pf)   // pf: the format the game draws in now
+ {
+  nsorw_near_dirty = false;
+  if(!nsorw || !CurGame)
+   return;
+  try
+  {
+   if(!nsonear_surf || nsonear_surf->format != pf)
+   {
+    nsonear_surf.reset(new MDFN_Surface(NULL, CurGame->fb_width, CurGame->fb_height, CurGame->fb_width, pf));
+    nsonear_lw.reset(new int32[CurGame->fb_height]);
+   }
+   nsorw->near_valid = 0;
+   MemoryStream cur(524288);
+   MDFNSS_SaveSM(&cur, true);
+   NsoRw_NearShot(2);
+   NsoRw_NearShot(3);
+   const unsigned base = MDFNSRW_LastRewound() ? 0 : 1;   // after a forward frame the latest state is the shown frame's own
+   for(unsigned k = 0; k < 2; k++)
+   {
+    std::unique_ptr<MemoryStream> pre(MDFNSRW_NsoPeek(base + k));
+    if(!pre)
+     break;
+    pre->rewind();
+    MDFNSS_LoadSM(pre.get(), true);
+    NsoRw_NearShot(1 - k);
+   }
+   cur.rewind();
+   MDFNSS_LoadSM(&cur, true);
+  }
+  catch(std::exception &e)
+  {
+  }
+  nsorw->near_seq++;
+ }
+
 }
 
 static bool SuppressErrorPopups;	// Set from env variable "MEDNAFEN_NOPOPUPS"
@@ -1580,6 +1652,9 @@ static int GameLoop(void *arg)
            if((InFrameAdvance && !NeedFrameAdvance) || GameLoopPaused)
 	   {
 	    int32 sbms;
+
+	    if(nsorw_near_dirty && InFrameAdvance && !NeedFrameAdvance)	// NSO
+	     NsoRw_Near(SoftFB[SoftFB_BackBuffer].surface->format);
 
 	    mcycs = CurGame->MasterClock / MDFN_MASTERCLOCK_FIXED(50);
 	    sound = Sound_GetEmuModBuffer(&sbms);

@@ -140,6 +140,7 @@ bool MDFNI_SaveSettingsCompact(Stream* s);
 // Emulates a frame.
 // Call multiple times after MDFNI_LoadGame() and before MDFNI_CloseGame()
 void MDFNI_Emulate(EmulateSpecStruct *espec);
+void MDFNI_NsoEmulateQuiet(EmulateSpecStruct *espec);	// NSO
 
 #if 0
 /* Support function for scaling multiple-horizontal-resolution frames to a single width; mostly intended for unofficial ports.
