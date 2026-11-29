@@ -90,6 +90,7 @@ namespace
   uint32 slot_frame[NSORW_SLOTS];   // frame counter at capture, 0 = empty
   uint32 fastforward;    // the fast-forward key is active
   uint32 paused;         // the pause command (frame advance) holds the game (version 2)
+  uint32 stop_at;        // written by NSO: pause once `frame` reaches this (0 = none; version 3)
  };
  NsoRwHeader* nsorw = nullptr;
  uint8* nsorw_live = nullptr;
@@ -115,7 +116,7 @@ namespace
   nsorw_live = (uint8*)m + NSORW_HEAD_BYTES;
   memset(nsorw, 0, sizeof(*nsorw));
   nsorw->magic = NSORW_MAGIC;
-  nsorw->version = 2;
+  nsorw->version = 3;
   nsorw->stride = NSORW_STRIDE;
   nsorw->nslots = NSORW_SLOTS;
  }
@@ -170,6 +171,11 @@ namespace
   }
   else if(rewound || DNeedRewind)
    nsorw_due = false;
+  if(nsorw->stop_at && nsorw->frame == nsorw->stop_at)   // NSO: a one-thumbnail step is done
+  {
+   nsorw->stop_at = 0;
+   DoFrameAdvance();
+  }
   if(!skipped && r.w > 0 && r.h > 0)
   {
    const uint32 ow = std::min<uint32>(NSORW_W, r.w), oh = std::min<uint32>(NSORW_H, r.h);
