@@ -270,6 +270,7 @@ static const MDFNSetting_EnumList Shader_List[] =
     { "ipxnotysharper", SHADER_IPXNOTYSHARPER, 	gettext_noop("Sharper version of \"ipxnoty\".") },
     { "ipynotxsharper", SHADER_IPYNOTXSHARPER, 	gettext_noop("Sharper version of \"ipynotx\".") },
 
+    { "nsocrt",		SHADER_NSOCRT,		"NSO CRT Geometry", gettext_noop("Curved CRT look (NSO; shader file from NSO_CRTGEOM_SHADER).") },
     { "goat", 		SHADER_GOAT, 		gettext_noop("Simple approximation of a color TV CRT look."), gettext_noop("Intended for fullscreen modes with a vertical resolution of around 1000 to 1500 pixels.  Doesn't simulate halation and electron beam energy distribution nuances.") },
 
     { NULL, 0 },

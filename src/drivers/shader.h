@@ -17,6 +17,7 @@ enum ShaderType
         SHADER_IPYNOTXSHARPER,
 
 	SHADER_GOAT,
+	SHADER_NSOCRT,	// NSO: "CRT Geometry" (GLSL file named by NSO_CRTGEOM_SHADER)
 };
 
 struct ShaderParams
@@ -69,6 +70,21 @@ class OpenGL_Blitter_Shader
 
  const ShaderParams params;
 
+ std::string NsoCrtSource;
+ float NsoCrtScan;
+ // NSO: the fine settings (12 values + "angle set"), re-read when the file named by NSO_CRTGEOM_PARAMS changes
+ float NsoCrtP[13];
+ std::string NsoCrtParamsPath;
+ long long NsoCrtParamsStamp;
+ unsigned NsoCrtPollCount;
+ void NsoCrtPollParams(void);
+ GLuint NsoCrtFbo, NsoCrtColor, NsoCrtBlitP;
+ int NsoCrtIw, NsoCrtIh;
+ int NsoCrtDest[4];
+ int NsoCrtSw, NsoCrtSh;
+ int NsoCrtPrevTex, NsoCrtScissor;
+ void *NsoCrtGL[10];
+ void NsoCrtEnsure(int w, int h);
  void UpdateGoatMask(const unsigned rotated);
  unsigned GoatMaskLastRot;
 };

@@ -240,6 +240,7 @@ bin_PROGRAMS = mednafen$(EXEEXT)
 @WANT_GNGEO_EMU_TRUE@        gngeo/core/mame_layer.c \
 @WANT_GNGEO_EMU_TRUE@        gngeo/core/mame_layer.h \
 @WANT_GNGEO_EMU_TRUE@        gngeo/core/generator68k_interf.c \
+@WANT_GNGEO_EMU_TRUE@        gngeo/core/generator68k/generator.h \
 @WANT_GNGEO_EMU_TRUE@        gngeo/core/mamez80_interf.c \
 @WANT_GNGEO_EMU_TRUE@        gngeo/core/generator68k/cpu68k.c \
 @WANT_GNGEO_EMU_TRUE@        gngeo/core/generator68k/reg68k.c \
@@ -680,8 +681,9 @@ am__mednafen_SOURCES_DIST = debug.cpp error.cpp mempatcher.cpp \
 	gngeo/core/gnutil.c gngeo/core/gnutil.h gngeo/core/neocrypt.c \
 	gngeo/core/neocrypt.h gngeo/core/neoboot.c \
 	gngeo/core/mame_layer.c gngeo/core/mame_layer.h \
-	gngeo/core/generator68k_interf.c gngeo/core/mamez80_interf.c \
-	gngeo/core/generator68k/cpu68k.c \
+	gngeo/core/generator68k_interf.c \
+	gngeo/core/generator68k/generator.h \
+	gngeo/core/mamez80_interf.c gngeo/core/generator68k/cpu68k.c \
 	gngeo/core/generator68k/reg68k.c \
 	gngeo/core/generator68k/diss68k.c \
 	gngeo/core/generator68k/tab68k.c \
@@ -702,7 +704,6 @@ am__mednafen_SOURCES_DIST = debug.cpp error.cpp mempatcher.cpp \
 	gngeo/core/generator68k/cpu68k-e.c \
 	gngeo/core/generator68k/cpu68k-f.c \
 	gngeo/core/generator68k/cpu68k.h \
-	gngeo/core/generator68k/generator.h \
 	gngeo/core/generator68k/reg68k.h \
 	gngeo/core/generator68k/registers.h \
 	gngeo/core/generator68k/mem68k.h \
